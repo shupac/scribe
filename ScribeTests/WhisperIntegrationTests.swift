@@ -34,6 +34,33 @@ struct WhisperIntegrationTests {
         #expect(TranscriptText.join(segments).isEmpty)
     }
 
+    /// Streams the clip through the chunker and pipeline the way capture
+    /// does (0.1 s buffers), and checks the turn's final text.
+    @Test func streamedTurnEndsWithCorrectFinalText() async throws {
+        let whisper = try await WhisperTranscriber.load(Self.config)
+        let samples = try Self.readWAV16kMono(Self.sample) + [Float](repeating: 0, count: 2 * 16_000)
+
+        var chunker = Chunker(side: .them)
+        let (stream, continuation) = AsyncStream.makeStream(of: AudioEvent.self)
+        for start in stride(from: 0, to: samples.count, by: 1_600) {
+            chunker.append(Array(samples[start..<min(start + 1_600, samples.count)])).forEach { continuation.yield($0) }
+        }
+        chunker.finish().forEach { continuation.yield($0) }
+        continuation.finish()
+
+        var transcript = Transcript()
+        var finals: [TranscriptSegment] = []
+        let start = ContinuousClock.now
+        for try await event in TranscriptionPipeline.run(events: stream, transcriber: { whisper }) {
+            print("\(ContinuousClock.now - start): \(event)")
+            if let segment = transcript.apply(event) { finals.append(segment) }
+        }
+
+        let text = finals.map(\.text).joined(separator: " ").lowercased()
+        #expect(text.contains("ask not what your country can do for you"))
+        #expect(transcript.messages.allSatisfy { $0.state == .final && $0.draft.isEmpty })
+    }
+
     /// Reads a canonical 16-bit PCM, 16 kHz mono WAV file.
     static func readWAV16kMono(_ url: URL) throws -> [Float] {
         let data = try Data(contentsOf: url)

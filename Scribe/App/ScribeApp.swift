@@ -1,17 +1,14 @@
+import AppKit
 import SwiftUI
 
 @main
 struct ScribeApp: App {
-    @State private var settings: AppSettings
-    @State private var controller: RecordingController
-
-    init() {
-        let settings = AppSettings()
-        _settings = State(initialValue: settings)
-        _controller = State(initialValue: RecordingController(settings: settings))
-    }
+    @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
 
     var body: some Scene {
+        let controller = appDelegate.controller
+        let settings = appDelegate.settings
+
         Window("Scribe", id: "main") {
             ContentView()
                 .environment(controller)
@@ -37,5 +34,26 @@ struct ScribeApp: App {
                 .environment(controller)
                 .environment(settings)
         }
+    }
+}
+
+/// Owns the app's state, and keeps Quit from losing the last words.
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let settings: AppSettings
+    let controller: RecordingController
+
+    override init() {
+        settings = AppSettings()
+        controller = RecordingController(settings: settings)
+        super.init()
+    }
+
+    /// Quitting mid-recording stops capture, waits for the queued audio to
+    /// be transcribed and written, then quits.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard controller.phase != .idle else { return .terminateNow }
+        controller.finishThenQuit()
+        return .terminateLater
     }
 }

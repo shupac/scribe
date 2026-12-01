@@ -29,6 +29,16 @@ struct SettingsView: View {
             .disabled(isRecording)
 
             Section {
+                @Bindable var settings = settings
+                Toggle("Mute my microphone while system audio plays", isOn: $settings.echoSuppression)
+            } header: {
+                Text("Recording")
+            } footer: {
+                footer("Keeps sound from your speakers from being transcribed as you. Turn off when using headphones, so you can talk over the other side.")
+            }
+            .disabled(isRecording)
+
+            Section {
                 LabeledContent("Save to") {
                     Text(Self.display(settings.outputDirectory ?? AppSettings.defaultOutputDirectory))
                         .truncationMode(.middle)

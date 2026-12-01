@@ -11,6 +11,14 @@ final class AppSettings {
         static let model = "modelPath"
         static let outputDirectory = "outputDirectory"
         static let sources = "sources"
+        static let echoSuppression = "echoSuppression"
+    }
+
+    /// Mute the mic while system audio plays, so speaker sound picked up
+    /// by the mic isn't transcribed as "You". Off for headphones, where it
+    /// would only drop your words when you talk over the other side.
+    var echoSuppression: Bool {
+        didSet { defaults.set(echoSuppression, forKey: Key.echoSuppression) }
     }
 
     /// What to record.
@@ -32,6 +40,7 @@ final class AppSettings {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        echoSuppression = defaults.object(forKey: Key.echoSuppression) as? Bool ?? true
         sources = defaults.string(forKey: Key.sources).flatMap(AudioSources.init(rawValue:)) ?? .both
         modelURL = defaults.string(forKey: Key.model).map { URL(filePath: $0) }
         outputDirectory = defaults.string(forKey: Key.outputDirectory).map { URL(filePath: $0, directoryHint: .isDirectory) }

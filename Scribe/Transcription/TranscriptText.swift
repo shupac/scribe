@@ -51,4 +51,10 @@ struct PromptContext {
         let combined = previous.isEmpty ? text : previous + " " + text
         recent[side] = (TranscriptText.tail(combined, maxLength: Self.maxLength), end)
     }
+
+    /// Replaces `side`'s context with `other`'s, e.g. after a turn's text
+    /// was corrected.
+    mutating func copy(_ side: Side, from other: PromptContext) {
+        recent[side] = other.recent[side]
+    }
 }

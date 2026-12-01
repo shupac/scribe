@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import Observation
 import os
@@ -20,12 +21,20 @@ final class RecordingController {
     }
 
     private(set) var phase: Phase = .idle
-    private(set) var messages: [Message] = []
+    private(set) var transcript = Transcript()
+    var messages: [Message] { transcript.messages }
     /// Levels for the meters, 0…1 on a perceptual scale.
     private(set) var levels: [Side: Float] = [:]
     /// The sources of the current or last recording.
     private(set) var recordingSides: [Side] = []
-    private(set) var deviceName: String?
+    private(set) var deviceNames: [Side: String] = [:]
+    var deviceName: String? {
+        let names = recordingSides.compactMap { deviceNames[$0] }
+        return names.isEmpty ? nil : names.joined(separator: " + ")
+    }
+    /// Quit was requested while recording; the app quits once the queued
+    /// audio is transcribed and written.
+    private(set) var isQuitting = false
     /// The transcript file of the current or last recording.
     private(set) var transcriptURL: URL?
     var errorMessage: String?
@@ -50,7 +59,14 @@ final class RecordingController {
     }
 
     func clear() {
-        messages.removeAll()
+        transcript = Transcript()
+    }
+
+    /// Called when the app is asked to quit during a recording: stops
+    /// capture, lets transcription finish, then quits.
+    func finishThenQuit() {
+        isQuitting = true
+        if phase == .recording { stop() }
     }
 
     func start() {
@@ -58,8 +74,9 @@ final class RecordingController {
         phase = .starting
         // Each recording gets its own chat; the last one stays on screen
         // after Stop until the next Record.
-        messages.removeAll()
+        transcript = Transcript()
         transcriptURL = nil
+        deviceNames = [:]
         errorMessage = nil
         notice = nil
         Task { await runSession() }
@@ -76,6 +93,7 @@ final class RecordingController {
             captures = []
             levels = [:]
             phase = .idle
+            if isQuitting { NSApp.reply(toApplicationShouldTerminate: true) }
         }
 
         let sides = settings.sources.sides
@@ -123,21 +141,23 @@ final class RecordingController {
         let transcriber = loadTranscriber(config)
         let funnel = ChunkFunnel(producers: sides.count)
         // Echo suppression only matters when both sources are recorded.
-        let echo = sides.count > 1 ? EchoGate() : nil
+        let echo = sides.count > 1 && settings.echoSuppression ? EchoGate() : nil
         let captures: [any AudioCapture] = sides.map { side in
             let sink = ChunkSink(side: side, funnel: funnel, echo: echo) { side, stats in
                 Task { @MainActor [weak self] in self?.report(stats, for: side) }
             }
             switch side {
-            case .you: return MicrophoneCapture(sink: sink)
+            case .you:
+                return MicrophoneCapture(sink: sink) { name in
+                    Task { @MainActor [weak self] in self?.deviceNames[.you] = name }
+                }
             case .them: return SystemAudioCapture(sink: sink)
             }
         }
 
-        var devices: [String] = []
         for (index, capture) in captures.enumerated() {
             do {
-                devices.append(try capture.start())
+                deviceNames[capture.sink.side] = try capture.start()
             } catch {
                 errorMessage = error.localizedDescription
                 captures[..<index].forEach { $0.stop() }
@@ -145,8 +165,8 @@ final class RecordingController {
             }
         }
         self.captures = captures
-        deviceName = devices.joined(separator: " + ")
         phase = .recording
+        if isQuitting { stop() }
 
         let meters = Task { [weak self, meters = captures.map { ($0.sink.side, $0.sink.meter) }] in
             while !Task.isCancelled {
@@ -156,11 +176,11 @@ final class RecordingController {
         }
         defer { meters.cancel() }
 
-        let segments = TranscriptionPipeline.run(chunks: funnel.chunks) { try await transcriber.value }
+        let events = TranscriptionPipeline.run(events: funnel.events) { try await transcriber.value }
         do {
-            for try await segment in segments {
-                insert(Message(segment))
-                file.append(segment)
+            for try await event in events {
+                // Only final text goes to the file.
+                if let segment = transcript.apply(event) { file.append(segment) }
             }
         } catch {
             log.error("Session ended: \(error.localizedDescription, privacy: .public)")
@@ -168,13 +188,6 @@ final class RecordingController {
             self.transcriber = nil // retry the load next time
             captures.forEach { $0.stop() }
         }
-    }
-
-    /// Sources are transcribed in arrival order, so a chunk can finish after
-    /// a later one from the other side; keep the chat in spoken order.
-    private func insert(_ message: Message) {
-        let index = messages.lastIndex { $0.start <= message.start }.map { $0 + 1 } ?? 0
-        messages.insert(message, at: index)
     }
 
     private func report(_ stats: CaptureStats, for side: Side) {

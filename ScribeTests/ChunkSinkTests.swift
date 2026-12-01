@@ -5,9 +5,12 @@ struct ChunkSinkTests {
     static let loud = [Float](repeating: 0.1, count: 1_600) // 0.1 s
     static let quiet = [Float](repeating: 0, count: 1_600)
 
+    /// The chunks that came through, ignoring drafts and turns.
     private static func collect(_ funnel: ChunkFunnel) async -> [AudioChunk] {
         var chunks: [AudioChunk] = []
-        for await chunk in funnel.chunks { chunks.append(chunk) }
+        for await event in funnel.events {
+            if case .chunk(let chunk) = event { chunks.append(chunk) }
+        }
         return chunks
     }
 

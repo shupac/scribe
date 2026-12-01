@@ -7,7 +7,14 @@ audio, transcribes locally with whisper.cpp, and shows the conversation live
 as a chat between **You** (mic) and **Them** (system audio). Local only:
 nothing is sent over the network.
 
-Status: Phase 1 done (live mic confirmed). Phase 2: model picker, output folder, `.txt` output, system audio tap, source picker, echo suppression and meters built; system audio awaiting a live test.
+Status: Phases 1–4 built. Phase 2 confirmed live; phases 3–4 (turns,
+re-transcription, live drafts) pass tests incl. a real-model streaming test,
+awaiting a live check. Phase 5 (packaging) next.
+
+How text firms up: the Chunker emits drafts (~1 s, greedy, newest only),
+chunks (0.7 s pause / 6 s, beam 5) and turns (1.5 s pause / ~25 s, beam 5,
+re-transcribed whole). One bubble per turn; only final turn text goes to
+the `.txt`.
 
 Build: `make run` / `make test` (see README). The Xcode project is generated
 from `project.yml` by XcodeGen; edit `project.yml`, never the `.xcodeproj`.

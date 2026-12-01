@@ -37,9 +37,10 @@ private struct TranscriptView: View {
                     }
                     .padding(16)
                 }
-                .onChange(of: messages.last?.id) { _, last in
-                    guard let last else { return }
-                    withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(last, anchor: .bottom) }
+                // Follow new bubbles and the latest bubble's growing text.
+                .onChange(of: messages.last.map { [$0.id.uuidString, $0.text] }) { _, last in
+                    guard let id = messages.last?.id, last != nil else { return }
+                    withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .bottom) }
                 }
                 .onAppear {
                     if let last = messages.last?.id { proxy.scrollTo(last, anchor: .bottom) }
@@ -57,7 +58,7 @@ private struct MessageBubble: View {
     var body: some View {
         HStack {
             if isYou { Spacer(minLength: 48) }
-            Text(message.text)
+            Text(styledText)
                 .textSelection(.enabled)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
@@ -65,11 +66,23 @@ private struct MessageBubble: View {
                 .background(
                     isYou ? Color.accentColor : Color(nsColor: .controlBackgroundColor),
                     in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .opacity(message.state == .draft ? 0.6 : 1)
+                .animation(.easeOut(duration: 0.15), value: message.text)
                 .accessibilityLabel("\(isYou ? "You" : "Them"): \(message.text)")
             if !isYou { Spacer(minLength: 48) }
         }
         .id(message.id)
+    }
+
+    /// Settled text in full color, then the draft of the phrase in
+    /// progress dimmed, so text visibly firms up.
+    private var styledText: AttributedString {
+        let color: Color = isYou ? .white : .primary
+        var confirmed = AttributedString(message.confirmed)
+        confirmed.foregroundColor = color
+        guard !message.draft.isEmpty else { return confirmed }
+        var draft = AttributedString((message.confirmed.isEmpty ? "" : " ") + message.draft)
+        draft.foregroundColor = color.opacity(0.55)
+        return confirmed + draft
     }
 }
 
@@ -144,7 +157,8 @@ private struct ControlBar: View {
             return "Ready · \(settings.effectiveModel.map { ModelCatalog.Model(url: $0, size: nil).name } ?? "no model")"
         case .starting: return "Starting…"
         case .recording: return "Recording · \(controller.deviceName ?? "microphone")"
-        case .stopping: return "Stopping… finishing transcription"
+        case .stopping:
+            return controller.isQuitting ? "Finishing transcription before quitting…" : "Stopping… finishing transcription"
         }
     }
 }

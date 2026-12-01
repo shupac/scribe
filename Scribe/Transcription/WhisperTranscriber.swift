@@ -4,10 +4,24 @@ import whisper
 
 private let log = Logger(subsystem: "local.scribe", category: "whisper")
 
+/// How hard whisper works on a piece of audio.
+enum Decoding: Sendable {
+    /// Beam search: for text that is kept.
+    case accurate
+    /// Greedy, no temperature fallback: for drafts that are replaced soon.
+    case fast
+}
+
 /// Turns 16 kHz mono audio into text. `prompt` is the text spoken just
 /// before these samples ("" for none).
 protocol Transcriber: Sendable {
-    func transcribe(_ samples: [Float], prompt: String) async throws -> [String]
+    func transcribe(_ samples: [Float], prompt: String, decoding: Decoding) async throws -> [String]
+}
+
+extension Transcriber {
+    func transcribe(_ samples: [Float], prompt: String) async throws -> [String] {
+        try await transcribe(samples, prompt: prompt, decoding: .accurate)
+    }
 }
 
 struct WhisperConfig: Sendable, Equatable {
@@ -83,20 +97,28 @@ final class WhisperTranscriber: Transcriber, @unchecked Sendable {
         whisper_free(context)
     }
 
-    func transcribe(_ samples: [Float], prompt: String) async throws -> [String] {
+    func transcribe(_ samples: [Float], prompt: String, decoding: Decoding) async throws -> [String] {
         try await withCheckedThrowingContinuation { continuation in
             queue.async {
-                continuation.resume(with: Result { try self.run(samples, prompt: prompt) })
+                continuation.resume(with: Result { try self.run(samples, prompt: prompt, decoding: decoding) })
             }
         }
     }
 
-    private func run(_ samples: [Float], prompt: String) throws -> [String] {
+    private func run(_ samples: [Float], prompt: String, decoding: Decoding) throws -> [String] {
         guard !samples.isEmpty else { return [] }
 
-        // The strategy must be beam search: under greedy, beam_size is ignored.
-        var params = whisper_full_default_params(WHISPER_SAMPLING_BEAM_SEARCH)
-        params.beam_search.beam_size = config.beamSize
+        var params: whisper_full_params
+        switch decoding {
+        case .accurate:
+            // The strategy must be beam search: under greedy, beam_size is ignored.
+            params = whisper_full_default_params(WHISPER_SAMPLING_BEAM_SEARCH)
+            params.beam_search.beam_size = config.beamSize
+        case .fast:
+            params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY)
+            params.greedy.best_of = 1
+            params.temperature_inc = 0 // no slow retries at higher temperature
+        }
         params.n_threads = config.threads
         params.no_context = true // context comes only from our clean prompt
         params.print_progress = false

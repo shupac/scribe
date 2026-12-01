@@ -13,21 +13,21 @@ protocol AudioCapture: AnyObject, Sendable {
     func stop()
 }
 
-/// Merges the chunks of several sources into one stream, which finishes
-/// once every source has finished.
+/// Merges the audio events of several sources into one stream, which
+/// finishes once every source has finished.
 final class ChunkFunnel: Sendable {
-    let chunks: AsyncStream<AudioChunk>
-    private let continuation: AsyncStream<AudioChunk>.Continuation
+    let events: AsyncStream<AudioEvent>
+    private let continuation: AsyncStream<AudioEvent>.Continuation
     private let remaining: OSAllocatedUnfairLock<Int>
 
     init(producers: Int) {
-        (chunks, continuation) = AsyncStream.makeStream(of: AudioChunk.self, bufferingPolicy: .unbounded)
+        (events, continuation) = AsyncStream.makeStream(of: AudioEvent.self, bufferingPolicy: .unbounded)
         remaining = OSAllocatedUnfairLock(initialState: producers)
         if producers == 0 { continuation.finish() }
     }
 
-    func yield(_ chunk: AudioChunk) {
-        continuation.yield(chunk)
+    func yield(_ event: AudioEvent) {
+        continuation.yield(event)
     }
 
     func producerFinished() {
@@ -55,8 +55,8 @@ final class EchoGate: Sendable {
     }
 }
 
-/// Turns one source's 16 kHz mono buffers into chunks, with level metering,
-/// stats, and echo suppression.
+/// Turns one source's 16 kHz mono buffers into audio events, with level
+/// metering, stats, and echo suppression.
 ///
 /// Not thread-safe: each capture calls it from a single serial queue.
 final class ChunkSink: @unchecked Sendable {
@@ -100,22 +100,24 @@ final class ChunkSink: @unchecked Sendable {
 
         // Muted audio is replaced rather than dropped, so chunk times stay true.
         let audio = muted ? [Float](repeating: 0, count: samples.count) : samples
-        if let chunk = chunker.append(audio) { send(chunk) }
+        send(chunker.append(audio))
     }
 
     /// Sends the phrase in progress and reports this source as done.
     func finish() {
         guard !finished else { return }
         finished = true
-        if let chunk = chunker.finish() { send(chunk) }
+        send(chunker.finish())
         funnel.producerFinished()
         log.info("\(self.side == .you ? "Microphone" : "System audio", privacy: .public): \(self.stats.description, privacy: .public)")
         onFinish(side, stats)
     }
 
-    private func send(_ chunk: AudioChunk) {
-        stats.chunksSent += 1
-        funnel.yield(chunk)
+    private func send(_ events: [AudioEvent]) {
+        for event in events {
+            if case .chunk = event { stats.chunksSent += 1 }
+            funnel.yield(event)
+        }
     }
 }
 
