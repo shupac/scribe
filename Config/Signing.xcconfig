@@ -1,0 +1,16 @@
+// Code signing.
+//
+// Default: ad-hoc ("Sign to Run Locally"). macOS ties microphone permission
+// to the signature, and an ad-hoc signature changes on every build, so each
+// rebuild silently loses mic access (reads return zeros).
+//
+// To keep the permission across rebuilds, create Config/Local.xcconfig
+// (git-ignored) with your Apple Development identity, for example:
+//
+//   CODE_SIGN_IDENTITY = Apple Development
+//   DEVELOPMENT_TEAM = ABCDE12345
+
+CODE_SIGN_IDENTITY = -
+DEVELOPMENT_TEAM =
+
+#include? "Local.xcconfig"

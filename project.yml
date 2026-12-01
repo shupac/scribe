@@ -1,0 +1,78 @@
+# Xcode project definition. Generate Scribe.xcodeproj with `make project`
+# (needs `brew install xcodegen`); the .xcodeproj itself is not checked in.
+name: Scribe
+
+options:
+  bundleIdPrefix: local.scribe
+  deploymentTarget:
+    macOS: "14.2" # Core Audio process taps (system audio, phase 2) need 14.2
+  createIntermediateGroups: true
+
+configFiles:
+  Debug: Config/Signing.xcconfig
+  Release: Config/Signing.xcconfig
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MACOSX_DEPLOYMENT_TARGET: "14.2"
+    ARCHS: arm64
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    DEAD_CODE_STRIPPING: YES
+
+targets:
+  Scribe:
+    type: application
+    platform: macOS
+    sources:
+      - Scribe
+    dependencies:
+      - framework: Vendor/whisper.xcframework
+        embed: false # static library
+    info:
+      path: Scribe/Info.plist
+      properties:
+        CFBundleDisplayName: Scribe
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        LSApplicationCategoryType: public.app-category.productivity
+        NSMicrophoneUsageDescription: Scribe transcribes your microphone on this Mac. Audio never leaves your computer.
+        NSAudioCaptureUsageDescription: Scribe transcribes audio from other apps on this Mac. Audio never leaves your computer.
+    entitlements:
+      path: Scribe/Scribe.entitlements
+      properties:
+        # Not sandboxed: Scribe reads models from ~/whisper-models.
+        com.apple.security.device.audio-input: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.scribe.Scribe
+        PRODUCT_NAME: Scribe
+        ENABLE_HARDENED_RUNTIME: YES
+        CODE_SIGN_STYLE: Manual
+        GENERATE_INFOPLIST_FILE: NO
+
+  ScribeTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - ScribeTests
+    dependencies:
+      - target: Scribe
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.scribe.ScribeTests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_STYLE: Manual
+
+schemes:
+  Scribe:
+    build:
+      targets:
+        Scribe: all
+        ScribeTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - ScribeTests
